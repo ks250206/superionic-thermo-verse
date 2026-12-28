@@ -3,7 +3,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { useLayers, type SectionQuery } from "../lib/api";
 import { logSigma, methodName, scaleStep, seriesText, subscript } from "../lib/format";
-import { parts } from "../lib/geometry";
+import { area, parts } from "../lib/geometry";
 import type { Experiment, Meta, Pair, SectionDocument } from "../lib/types";
 import { Notice, ScaleLegend } from "./ui";
 
@@ -20,6 +20,20 @@ interface Props {
 
 const HEIGHT = 1.25; // of the prism, in units of the triangle's side
 const ROOT = Math.sqrt(3) / 2;
+
+/**
+ * A solid solution is a line in this plane, without width. Where a grid point
+ * happens to hit it, the section holds a narrow field that has no meaning.
+ */
+function isSliver(outline: readonly Pair[][]): boolean {
+  let length = 0;
+  for (const loop of outline)
+    loop.forEach((p, i) => {
+      const q = loop[(i + 1) % loop.length]!;
+      length += Math.hypot(p[0] - q[0], p[1] - q[1]);
+    });
+  return Math.abs(outline.reduce((sum, l) => sum + area(l), 0)) < 0.015 * length;
+}
 
 /** Fractions of the second and third member to the floor plan, centred. */
 const plan = ([b, c]: Pair): [number, number] => [b + c / 2 - 0.5, c * ROOT - ROOT / 3];
@@ -105,11 +119,12 @@ export default function Prism(props: Props) {
       <div className="mt-2 flex flex-wrap items-center gap-x-5 gap-y-1 text-xs text-muted">
         {truth && (
           <>
-            <Key opacity={0.75}>単相</Key>
-            <Key opacity={0.25}>ほかの相と共存</Key>
+            <span>小さな点は選んだ相が取る組成（色は log σ）</span>
+            <Key opacity={0.25}>その相が共存する範囲</Key>
+            {shown === "liquid" && <Key opacity={0.75}>液相だけの範囲</Key>}
           </>
         )}
-        <span>球は実験、輪は選択中の実験</span>
+        <span>橙の縁の球は実験</span>
         <ScaleLegend />
       </div>
       <p className="mt-1 text-xs text-muted">
@@ -272,8 +287,9 @@ class Stage {
             borders.push(at(p, t), at(loop[(i + 1) % loop.length]!, t));
           });
         if (series === null || !r.phases.includes(series)) continue;
-        const alone = r.phases.length === 1;
         // Single-phase fields get a thickness, so that their stack reads as a body.
+        const alone = r.phases.length === 1;
+        if (alone && isSliver(r.outline)) continue;
         const bottom = Math.max(y - half, -HEIGHT / 2);
         const depth = alone ? Math.min(y + half, HEIGHT / 2) - bottom : 0;
         for (const part of parts(r.outline)) {
@@ -299,6 +315,7 @@ class Stage {
         }
       }
       lines(borders, "--muted", 0.35);
+      this.compositions(layer, series, (p) => at(p, layer.temperatures[0]), color);
     }
 
     for (const { e, at: p } of samples) {
@@ -324,6 +341,36 @@ class Stage {
     }
     this.render();
   };
+
+  /** Compositions that the phase itself takes, joined where they are neighbours. */
+  private compositions(
+    layer: SectionDocument,
+    series: string | null,
+    at: (p: Pair) => THREE.Vector3,
+    color: (name: string) => THREE.Color,
+  ) {
+    const found = layer.compounds
+      .filter((c) => c.series === series)
+      .map((c) => ({ at: at([c.at[1]!, c.at[2]!]), step: scaleStep(c.log_sigma) }));
+    if (series === "liquid") return; // fills an area, which is drawn already
+    const joined: THREE.Vector3[] = [];
+    for (const c of found) {
+      const ball = new THREE.Mesh(
+        new THREE.SphereGeometry(0.011, 10, 8),
+        new THREE.MeshBasicMaterial({ color: color(`--seq-${c.step}`) }),
+      );
+      ball.position.copy(c.at);
+      this.scene.add(ball);
+      for (const other of found)
+        if (other !== c && other.at.distanceTo(c.at) < 0.06) joined.push(c.at, other.at);
+    }
+    this.scene.add(
+      new THREE.LineSegments(
+        new THREE.BufferGeometry().setFromPoints(joined),
+        new THREE.LineBasicMaterial({ color: color("--series-1") }),
+      ),
+    );
+  }
 
   private label(text: string, at: THREE.Vector3, style: string) {
     const element = document.createElement("span");
