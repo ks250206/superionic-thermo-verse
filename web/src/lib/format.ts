@@ -25,6 +25,7 @@ const KINDS: Record<string, string> = {
   divalent: "LiZnPS₄ 型",
   halide: "ハライド型",
   antiperovskite: "反ペロブスカイト型",
+  liquid: "液相（急冷後はガラス）",
 };
 
 /** Phase id ("lgps:Li10GeP2S12", or a bare element) to its parts. */
@@ -34,6 +35,29 @@ export function describePhase(id: string): { formula: string; kind: string } {
   const kind = id.slice(0, i);
   return { formula: id.slice(i + 1), kind: KINDS[kind] ?? kind };
 }
+
+/** Name of a series: a structure type, or one compound ("line:LiAlS2", "S"). */
+export function describeSeries(series: string): { text: string; formula: boolean } {
+  if (series === "liquid") return { text: "液相", formula: false };
+  const kind = KINDS[series];
+  return kind
+    ? { text: kind, formula: false }
+    : { text: describePhase(series).formula, formula: true };
+}
+
+export const seriesText = (series: string): string => {
+  const d = describeSeries(series);
+  return d.formula ? subscript(d.text) : d.text;
+};
+
+/** Phase name as an agent sees it. */
+export const observedName = (name: string): { text: string; formula: boolean } =>
+  name === "amorphous"
+    ? { text: "非晶質", formula: false }
+    : { text: name, formula: !name.startsWith("unknown") };
+
+export const methodName = (method: string): string =>
+  method === "milling" ? "ミリング" : method === "solid_state" ? "固相反応" : "–";
 
 export const worldName = (kind: string): string =>
   kind === "anchored" ? "現実寄り" : kind === "counterfactual" ? "架空" : kind;

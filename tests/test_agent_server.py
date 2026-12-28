@@ -17,6 +17,8 @@ def session(budget, steps):
         async with Client(create_server(Lab(store, run.id))) as client:
 
             async def call(name, **arguments):
+                if name == "synthesize":
+                    arguments = {"temperature": 800, "method": "milling", **arguments}
                 r = await client.call_tool(name, arguments)
                 text = r.content[0].text
                 return text if r.is_error else json.loads(text)
@@ -32,13 +34,25 @@ def test_an_agent_can_spend_the_whole_budget():
     async def steps(call):
         info = await call("describe_lab")
         assert info["budget"] == 2
-        a = await call("synthesize", composition="Li6PS5Cl", temperature=800, reason="start")
+        a = await call(
+            "synthesize",
+            composition="Li6PS5Cl",
+            temperature=800,
+            method="solid_state",
+            reason="start",
+        )
         assert a["outcome"] == "ok" and a["remaining"] == 1
-        bad = await call("synthesize", composition="Li3PS5", temperature=800, reason="typo")
+        bad = await call("synthesize", composition="Li3PS5", reason="typo")
         assert "Rejected, no budget used: charges do not balance" in bad
-        b = await call("synthesize", composition="Li10GeP2S12", temperature=800, reason="more")
+        b = await call(
+            "synthesize",
+            composition="Li10GeP2S12",
+            temperature=800,
+            method="milling",
+            reason="more",
+        )
         assert b["remaining"] == 0
-        end = await call("synthesize", composition="Li3PS4", temperature=800, reason="again")
+        end = await call("synthesize", composition="Li3PS4", reason="again")
         assert "No experiments remain" in end
         log = await call("list_experiments")
         assert [e["reason"] for e in log["experiments"]] == ["start", "more"]
@@ -53,7 +67,7 @@ def test_internal_errors_are_not_shown(monkeypatch):
     monkeypatch.setattr("superionic_thermo_verse.lab.solve", broken)
 
     async def steps(call):
-        r = await call("synthesize", composition="Li3PS4", temperature=800, reason="x")
+        r = await call("synthesize", composition="Li3PS4", reason="x")
         assert isinstance(r, str) and "12345" not in r
 
     session(1, steps)

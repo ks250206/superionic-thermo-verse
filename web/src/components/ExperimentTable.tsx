@@ -1,4 +1,4 @@
-import { logSigma } from "../lib/format";
+import { logSigma, methodName } from "../lib/format";
 import { isExperiment, type Proposal } from "../lib/types";
 import { Formula, Swatch } from "./ui";
 
@@ -17,6 +17,7 @@ export function ExperimentTable({ proposals, truth, selected, onSelect }: Props)
           <tr className="[&>th]:py-2 [&>th]:pr-4 [&>th]:font-normal">
             <th>#</th>
             <th>組成</th>
+            <th>方法</th>
             <th className="text-right">T (K)</th>
             <th className="text-right">観測 log σ</th>
             {truth && <th className="text-right">真値</th>}
@@ -45,6 +46,7 @@ export function ExperimentTable({ proposals, truth, selected, onSelect }: Props)
                 <td>
                   <Formula>{p.formula}</Formula>
                 </td>
+                <td className="whitespace-nowrap">{methodName(p.method)}</td>
                 <td className="text-right">{p.temperature}</td>
                 <td className="text-right whitespace-nowrap">
                   {p.status === "failed" ? (
@@ -66,6 +68,7 @@ export function ExperimentTable({ proposals, truth, selected, onSelect }: Props)
               >
                 <td>–</td>
                 <td className="break-all">{p.formula}</td>
+                <td className="whitespace-nowrap">{methodName(p.method)}</td>
                 <td className="text-right">{p.temperature ?? "–"}</td>
                 <td colSpan={truth ? 3 : 2}>受付不可: {p.observed.rejected}</td>
               </tr>

@@ -15,9 +15,10 @@ from .agent_server import create_server
 from .baselines import METHODS
 from .composition import Composition, CompositionError, valence_assignments
 from .elements import ELEMENTS, ordered
-from .equilibrium import energy_above_hull, solve
+from .equilibrium import ROUTES, energy_above_hull, solve
 from .evaluation import benchmark, best_trace
 from .lab import Lab
+from .solutions import row
 from .store import RunConfig, Store
 from .viewer import WEB_DIST, create_app, export_runs
 from .world import T_ROOM, World
@@ -34,9 +35,17 @@ def _elements(_: argparse.Namespace) -> int:
 def _phases(args: argparse.Namespace) -> int:
     world = World.create(args.world, args.seed)
     els = ordered(Composition({e: 1 for e in args.system.split("-")}).elements)
-    rows = [(energy_above_hull(world, p, args.temperature), p) for p in world.phases(els)]
+    phases = list(world.phases(els))
+    # Solid solutions are listed by their end members that use exactly these elements.
+    for s in world.solutions(els):
+        ends = {
+            p.id: p
+            for p in (world.instance(s, row(s.vertices, k)) for k in range(len(s.vertices[0])))
+        }
+        phases += [p for p in ends.values() if s.kind != "liquid"]
+    rows = [(energy_above_hull(world, p, args.temperature), p) for p in phases]
     if args.stable:
-        rows = [r for r in rows if r[0] < 1e-9]
+        rows = [r for r in rows if r[0] < 1e-6]
     print(f"{'-'.join(els)} at {args.temperature:g} K: {len(rows)} phases")
     print(f"{'phase':36}{'above hull':>12}{'log sigma':>11}")
     print(f"{'':36}{'meV/atom':>12}{'300 K':>11}")
@@ -48,9 +57,10 @@ def _phases(args: argparse.Namespace) -> int:
 def _equilibrium(args: argparse.Namespace) -> int:
     world = World.create(args.world, args.seed)
     comp = Composition.parse(args.formula)
-    eq = solve(world, comp, args.temperature)
+    eq = solve(world, comp, args.temperature, args.method)
     choices = valence_assignments(comp)
-    print(f"{comp.formula} at {args.temperature:g} K ({args.world} world, seed {args.seed})")
+    world_name = f"{args.world} world, seed {args.seed}"
+    print(f"{comp.formula} at {args.temperature:g} K, {args.method} ({world_name})")
     if choices:
         text = " or ".join(" ".join(f"{e}{v:+d}" for e, v in c.items()) for c in choices)
         print(f"valences: {text}")
@@ -90,17 +100,19 @@ def _run_show(args: argparse.Namespace) -> int:
     with closing(Store(args.db)) as store:
         store.run(args.run_id)
         proposals = store.proposals(args.run_id)
-    print(f"{'#':>4} {'composition':30}{'T/K':>6}{'seen':>8}{'true':>8}  phases (true)")
+    print(
+        f"{'#':>4} {'composition':30}{'method':11}{'T/K':>6}{'seen':>8}{'true':>8}  phases (true)"
+    )
     for p in proposals:
         if p.experiment is None:
-            print(f"{'-':>4} {p.formula[:29]:30}{'':22}  rejected: {p.observed['rejected']}")
+            print(f"{'-':>4} {p.formula[:29]:30}{'':33}  rejected: {p.observed['rejected']}")
         else:
             seen = p.observed.get("log_sigma")
             text = "failed" if p.status == "failed" else "<limit" if seen is None else f"{seen:.2f}"
             phases = " + ".join(f"{x['id']} {100 * x['atomic']:.0f}%" for x in p.truth["phases"])
             print(
-                f"{p.experiment:4} {p.composition[:29]:30}{p.temperature:6.0f}{text:>8}"
-                f"{p.truth['log_sigma']:8.2f}  {phases}"
+                f"{p.experiment:4} {p.composition[:29]:30}{p.method:11}{p.temperature:6.0f}"
+                f"{text:>8}{p.truth['log_sigma']:8.2f}  {phases}"
             )
         if args.reasons and p.reason:
             print(f"{'':5}{p.reason}")
@@ -165,6 +177,9 @@ def _parser() -> argparse.ArgumentParser:
     p.set_defaults(run=_phases)
     p = sub.add_parser("equilibrium", parents=[world], help="equilibrium of e.g. Li6PS5Cl")
     p.add_argument("formula")
+    p.add_argument(
+        "--method", choices=ROUTES, default="solid_state", help="milling: a glass, then heat"
+    )
     p.set_defaults(run=_equilibrium)
 
     db = argparse.ArgumentParser(add_help=False)

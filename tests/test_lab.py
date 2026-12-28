@@ -35,6 +35,7 @@ def test_nothing_shown_to_agents_reveals_the_truth():
     lab, _, run = make(seed=918273645, kind="counterfactual", failure_rate=0.0)
     lab.synthesize("Li10GeP2S12", 800)
     lab.synthesize("Li5.5PS4.5Cl1.5", 400)
+    lab.synthesize("Li3PS4", 420, "", "milling")
     text = json.dumps([lab.describe(), lab.experiments()])
     hidden = ("918273645", "counterfactual", "anchored", run.id, "lgps", "argyrodite", "ortho")
     assert not [w for w in (*hidden, "truth", "gibbs", "seed") if w in text]
@@ -62,6 +63,27 @@ def test_bad_proposals_are_free_but_recorded(formula, temperature, message):
     assert lab.experiments() == []
     (p,) = store.proposals(run.id)
     assert (p.status, p.experiment) == ("rejected", None)
+
+
+def test_method_is_checked_recorded_and_changes_the_sample():
+    lab, store, run = make(noise_sd=0.0, failure_rate=0.0)
+    with pytest.raises(ProposalRejected, match="method must be"):
+        lab.synthesize("Li7P3S11", 540, "", "magic")
+    milled = lab.synthesize("Li7P3S11", 540, "", "milling")
+    plain = lab.synthesize("Li7P3S11", 540)
+    assert (milled["method"], plain["method"]) == ("milling", "solid_state")
+    assert milled["phases"] != plain["phases"]
+    assert [p.method for p in store.proposals(run.id)] == ["", "milling", "solid_state"]
+    glass = lab.synthesize("Li3PS4", 420, "", "milling")
+    assert glass["phases"] == [{"name": "amorphous", "percent": 100}]
+
+
+def test_one_label_per_structure_type():
+    """Diffraction shows the structure; the exact composition stays hidden."""
+    lab, _, _ = make(noise_sd=0.0, failure_rate=0.0)
+    a = lab.synthesize("Li10GeP2S12", 800)["phases"]
+    b = lab.synthesize("Li9.9Ge0.9P2.1S12", 800)["phases"]
+    assert a == b == [{"name": "unknown-01", "percent": 100}]
 
 
 def test_budget_is_never_exceeded_by_parallel_calls():

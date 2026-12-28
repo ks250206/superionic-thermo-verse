@@ -3,8 +3,10 @@ import {
   describePhase,
   formulaParts,
   logSigma,
+  observedName,
   SCALE_STEPS,
   scaleStep,
+  seriesText,
   subscript,
 } from "../../src/lib/format";
 
@@ -35,4 +37,14 @@ test("colour scale is monotonic and clamped", () => {
   expect(steps[0]).toBe(0);
   expect(steps.at(-1)).toBe(SCALE_STEPS - 1);
   expect(scaleStep(null)).toBe(0);
+});
+
+test("series and observed names", () => {
+  expect(seriesText("lgps")).toBe("LGPS 型");
+  expect(seriesText("liquid")).toBe("液相");
+  expect(seriesText("line:LiAlS2")).toBe("LiAlS₂");
+  expect(seriesText("S")).toBe("S");
+  expect(observedName("amorphous")).toEqual({ text: "非晶質", formula: false });
+  expect(observedName("unknown-01").formula).toBe(false);
+  expect(observedName("Li2S").formula).toBe(true);
 });

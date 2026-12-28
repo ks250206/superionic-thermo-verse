@@ -1,7 +1,7 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { useRun } from "../lib/api";
 import { logSigma, worldName } from "../lib/format";
-import { isExperiment, type Experiment } from "../lib/types";
+import { isExperiment, type Experiment, type Meta } from "../lib/types";
 import { BestChart } from "./BestChart";
 import { ElementMap } from "./ElementMap";
 import { ExperimentDetail } from "./ExperimentDetail";
@@ -16,7 +16,14 @@ const bestOf = (experiments: Experiment[]): Experiment | null =>
     return best && best.observed.log_sigma! >= v ? best : e;
   }, null);
 
-export function RunPage({ id, live, truth }: { id: string; live: boolean; truth: boolean }) {
+interface Props {
+  id: string;
+  meta: Meta;
+  truth: boolean;
+}
+
+export function RunPage({ id, meta, truth }: Props) {
+  const { live } = meta;
   const { data, error } = useRun(id, live);
   const [picked, setPicked] = useState<number | null>(null);
   const experiments = useMemo(() => data?.proposals.filter(isExperiment) ?? [], [data]);
@@ -104,7 +111,7 @@ export function RunPage({ id, live, truth }: { id: string; live: boolean; truth:
             <h2 className="mb-1">相図の断面</h2>
             <SectionView
               runId={id}
-              live={live}
+              meta={meta}
               truth={truth}
               experiments={experiments}
               selected={selected}

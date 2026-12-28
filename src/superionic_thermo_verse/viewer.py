@@ -8,7 +8,11 @@ from __future__ import annotations
 
 import asyncio
 import json
+import multiprocessing
+import os
 from collections.abc import AsyncIterator, Sequence
+from concurrent.futures import Future, ProcessPoolExecutor
+from contextlib import asynccontextmanager
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -19,18 +23,82 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .composition import Composition, CompositionError
+from .equilibrium import ROUTES
 from .evaluation import best_trace
-from .section import Plane, compute_section, suggest_members
+from .section import Plane, suggest_members, suggest_path, temperature_section, ternary_section
 from .store import Proposal, Run, Store
 from .world import WORLD_VERSION, World
 
 WEB_DIST = Path(__file__).parents[2] / "web" / "dist"
 _POLL_SECONDS = 0.7
+# Layers of the composition-temperature prism, K. Known to the web page through meta.json.
+PRISM_TEMPERATURES = tuple(range(300, 1201, 100))
+_T_RANGE = (300.0, 1200.0)
+_FINE, _COARSE = 24, 12
 
 
 @lru_cache(maxsize=16)
 def _world(kind: str, seed: int) -> World:
     return World.create(kind, seed)
+
+
+@lru_cache(maxsize=256)
+def _compute(
+    kind: str, seed: int, members: tuple[str, ...], temperature: float, method: str, coarse: bool
+) -> dict[str, Any]:
+    """Geometry of a section, the slow part. Two members: against temperature."""
+    world, parsed = _world(kind, seed), [Composition.parse(m) for m in members]
+    size = _COARSE if coarse else _FINE
+    if len(members) == 2:
+        section = temperature_section(world, parsed, *_T_RANGE, method, size, size)
+    else:
+        section = ternary_section(world, parsed, temperature, method, size)
+    return {
+        "members": list(members),
+        "temperatures": list(section.temperatures),
+        "method": method,
+        "regions": [
+            {"phases": list(r.phases), "outline": [[_round(p) for p in o] for o in r.outline]}
+            for r in section.regions
+        ],
+        "compounds": [
+            {"series": p.series, "at": _round(p.at), "log_sigma": round(p.log_sigma, 3)}
+            for p in section.points
+        ],
+    }
+
+
+class Sections:
+    """Computes sections, in worker processes if any, and remembers them."""
+
+    def __init__(self, workers: int = 0):
+        self._workers = workers
+        self._pool: ProcessPoolExecutor | None = None
+        self._results: dict[tuple, Future] = {}
+
+    def geometry(self, *key) -> dict[str, Any]:
+        if not self._workers:
+            return _compute(*key)
+        return self.submit(*key).result()
+
+    def submit(self, *key) -> Future:
+        if self._pool is None:
+            # Not forked: the parent runs a server with threads.
+            context = multiprocessing.get_context("spawn")
+            self._pool = ProcessPoolExecutor(self._workers, mp_context=context)
+        if key not in self._results:
+            if len(self._results) >= 5000:
+                self._results.pop(next(iter(self._results)))
+            self._results[key] = self._pool.submit(_compute, *key)
+        return self._results[key]
+
+    def close(self) -> None:
+        if self._pool is not None:
+            self._pool.shutdown(cancel_futures=True)
+
+
+def _workers() -> int:
+    return max(1, min(4, (os.cpu_count() or 2) - 1))
 
 
 def run_summary(run: Run, proposals: Sequence[Proposal]) -> dict[str, Any]:
@@ -50,7 +118,7 @@ def run_summary(run: Run, proposals: Sequence[Proposal]) -> dict[str, Any]:
 
 
 def run_document(run: Run, proposals: Sequence[Proposal]) -> dict[str, Any]:
-    fields = "seq experiment created_at formula temperature reason status observed truth"
+    fields = "seq experiment created_at formula temperature method reason status observed truth"
     return {
         **run_summary(run, proposals),
         "note": run.config.note,
@@ -60,6 +128,7 @@ def run_document(run: Run, proposals: Sequence[Proposal]) -> dict[str, Any]:
                 **{k: getattr(p, k) for k in fields.split()},
                 "elements": Composition.parse(p.composition).elements if p.composition else [],
                 "section": _members_text(p),
+                "path": _path_text(p),
             }
             for p in proposals
         ],
@@ -71,47 +140,74 @@ def _members_text(p: Proposal) -> list[str] | None:
     return [m.formula for m in members] if members else None
 
 
-def section_document(
-    run: Run, proposals: Sequence[Proposal], members: Sequence[str], temperature: float
-) -> dict[str, Any]:
+def _path_text(p: Proposal) -> list[str] | None:
+    path = suggest_path(Composition.parse(p.composition)) if p.composition else None
+    return [m.formula for m in path] if path else None
+
+
+def _section_key(
+    run: Run, members: Sequence[str], temperature: float, method: str, coarse: bool = False
+) -> tuple:
     if run.world_version != WORLD_VERSION:
         raise ValueError(f"run uses world version {run.world_version}, this code {WORLD_VERSION}")
     if not 100 <= temperature <= 3000:
         raise ValueError("temperature must be 100 to 3000 K")
-    parsed = [Composition.parse(m) for m in members]
-    plane = Plane(parsed)
-    world = _world(run.config.world_kind, run.config.world_seed)
-    section = compute_section(world, parsed, temperature)
-    compounds = {}
-    for phase in {p.id: p for r in section.regions for p in r.phases}.values():
-        w = plane.locate(phase.composition)
-        if w is not None:
-            compounds[phase.id] = {"id": phase.id, "log_sigma": phase.log_sigma, "at": _round(w)}
+    if method not in ROUTES:
+        raise ValueError(f"method must be one of: {', '.join(ROUTES)}")
+    Plane([Composition.parse(m) for m in members])  # refuses bad members before any work
+    c = run.config
+    return (c.world_kind, c.world_seed, tuple(members), float(temperature), method, coarse)
+
+
+def section_document(
+    sections: Sections, proposals: Sequence[Proposal], key: tuple
+) -> dict[str, Any]:
+    """A section with the experiments whose composition lies in it.
+
+    The geometry follows the section's own method; every experiment says its own.
+    """
+    plane = Plane([Composition.parse(m) for m in key[2]])
     located = []
     for p in proposals:
         if p.experiment is not None and p.composition:
             w = plane.locate(Composition.parse(p.composition))
             if w is not None:
-                located.append({"experiment": p.experiment, "at": _round(w)})
-    return {
-        "members": list(members),
-        "temperature": temperature,
-        "coverage": section.coverage,
-        "regions": [
-            {"phases": [p.id for p in r.phases], "polygon": [_round(w) for w in r.polygon]}
-            for r in section.regions
-        ],
-        "compounds": sorted(compounds.values(), key=lambda c: c["id"]),
-        "experiments": located,
-    }
+                located.append(
+                    {
+                        "experiment": p.experiment,
+                        "at": _round(w),
+                        "temperature": p.temperature,
+                        "method": p.method,
+                    }
+                )
+    return {**sections.geometry(*key), "experiments": located}
 
 
 def _round(w) -> list[float]:
     return [round(float(v), 6) for v in w]
 
 
-def create_app(store: Store, hosts: Sequence[str] = ("127.0.0.1", "localhost")) -> FastAPI:
-    app = FastAPI(title="superionic-thermo-verse viewer", openapi_url=None)
+def _meta(live: bool) -> dict[str, Any]:
+    return {
+        "live": live,
+        "world_version": WORLD_VERSION,
+        "prism_temperatures": list(PRISM_TEMPERATURES),
+    }
+
+
+def create_app(
+    store: Store,
+    hosts: Sequence[str] = ("127.0.0.1", "localhost"),
+    workers: int | None = None,
+) -> FastAPI:
+    sections = Sections(_workers() if workers is None else workers)
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        yield
+        sections.close()
+
+    app = FastAPI(title="superionic-thermo-verse viewer", openapi_url=None, lifespan=lifespan)
     # Refuse other host names, so that a web page cannot reach this server by DNS tricks.
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=list(hosts))
 
@@ -123,7 +219,7 @@ def create_app(store: Store, hosts: Sequence[str] = ("127.0.0.1", "localhost")) 
 
     @app.get("/api/meta.json")
     def meta() -> dict[str, Any]:
-        return {"live": True, "world_version": WORLD_VERSION}
+        return _meta(live=True)
 
     @app.get("/api/runs.json")
     def runs() -> list[dict[str, Any]]:
@@ -134,12 +230,22 @@ def create_app(store: Store, hosts: Sequence[str] = ("127.0.0.1", "localhost")) 
         return run_document(*load(run_id))
 
     @app.get("/api/runs/{run_id}/section.json")
-    def section(run_id: str, a: str, b: str, c: str, t: float) -> dict[str, Any]:
+    def section(
+        run_id: str,
+        a: str,
+        b: str,
+        c: str | None = None,
+        t: float = 300,
+        method: str = "solid_state",
+        coarse: bool = False,
+    ) -> dict[str, Any]:
+        """Three members: a triangle at t. Two: composition against temperature."""
         r, proposals = load(run_id)
         try:
-            return section_document(r, proposals, (a, b, c), t)
+            key = _section_key(r, (a, b, c) if c else (a, b), t, method, coarse)
         except (CompositionError, ValueError) as e:
             raise HTTPException(422, str(e)) from None
+        return section_document(sections, proposals, key)
 
     @app.get("/api/runs/{run_id}/events")
     async def events(run_id: str, request: Request) -> StreamingResponse:
@@ -163,8 +269,12 @@ def create_app(store: Store, hosts: Sequence[str] = ("127.0.0.1", "localhost")) 
     return app
 
 
-def export_runs(store: Store, run_ids: Sequence[str], out: Path) -> None:
+def export_runs(
+    store: Store, run_ids: Sequence[str], out: Path, workers: int | None = None
+) -> None:
     """Write the documents of finished runs as static files under ``out``."""
+
+    workers = _workers() if workers is None else workers
 
     def write(path: str, document: Any) -> None:
         target = out / path
@@ -173,14 +283,29 @@ def export_runs(store: Store, run_ids: Sequence[str], out: Path) -> None:
         target.write_text(text + "\n", encoding="utf-8")
 
     summaries = []
+    todo: list[tuple[str, list[Proposal], tuple]] = []
     for run_id in run_ids:
         run, proposals = store.run(run_id), store.proposals(run_id)
         summaries.append(run_summary(run, proposals))
         document = run_document(run, proposals)
         write(f"runs/{run_id}.json", document)
         for p in document["proposals"]:
-            if p["section"] and p["experiment"] is not None:
-                section = section_document(run, proposals, p["section"], p["temperature"])
-                write(f"runs/{run_id}/sections/{p['experiment']}.json", section)
+            if not p["section"] or p["experiment"] is None:
+                continue
+            # File names mirror sectionPath() in web/src/lib/api.ts.
+            base, method = f"runs/{run_id}/sections/{p['experiment']}", p["method"]
+            key = _section_key(run, p["section"], p["temperature"], method)
+            todo.append((base, proposals, key))
+            todo.append((f"{base}-path", proposals, _section_key(run, p["path"], 300, method)))
+            for layer in PRISM_TEMPERATURES:
+                key = _section_key(run, p["section"], layer, method, coarse=True)
+                todo.append((f"{base}-{layer}", proposals, key))
+    sections = Sections(workers)
+    if workers:
+        for *_, key in todo:
+            sections.submit(*key)
+    for path, proposals, key in todo:
+        write(f"{path}.json", section_document(sections, proposals, key))
+    sections.close()
     write("runs.json", summaries)
-    write("meta.json", {"live": False, "world_version": WORLD_VERSION})
+    write("meta.json", _meta(live=False))

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
@@ -32,11 +32,15 @@ def create_server(lab: Lab) -> MCPServer:
             str, Field(description="Flat formula, decimals allowed, e.g. Li2S or Li1.5Zn0.25S")
         ],
         temperature: Annotated[float, Field(description="Synthesis temperature in K")],
+        method: Annotated[
+            Literal["solid_state", "milling"],
+            Field(description="Equilibrate and quench, or mill to a glass and then heat"),
+        ],
         reason: Annotated[str, Field(description="One or two sentences: why this experiment")],
     ) -> dict[str, Any]:
         """Make one sample and measure it. Costs one experiment unless rejected."""
         try:
-            return lab.synthesize(composition, temperature, reason)
+            return lab.synthesize(composition, temperature, reason, method)
         except ProposalRejected as e:
             raise ToolError(f"Rejected, no budget used: {e}") from e
         except BudgetExhausted as e:

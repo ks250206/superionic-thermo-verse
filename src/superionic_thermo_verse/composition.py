@@ -20,7 +20,7 @@ class CompositionError(ValueError):
 class Composition:
     """Element amounts as exact fractions, in canonical element order."""
 
-    __slots__ = ("amounts", "elements")
+    __slots__ = ("_fractions", "amounts", "elements")
 
     def __init__(self, amounts: Mapping[str, Fraction | int]):
         unknown = [e for e in amounts if e not in ELEMENTS]
@@ -33,6 +33,7 @@ class Composition:
             raise CompositionError("empty composition")
         self.elements: tuple[str, ...] = ordered(present)
         self.amounts: dict[str, Fraction] = {e: Fraction(amounts[e]) for e in self.elements}
+        self._fractions: dict[str, float] = {}
 
     @classmethod
     def parse(cls, formula: str) -> Composition:
@@ -54,7 +55,10 @@ class Composition:
         return sum(self.amounts.values(), Fraction(0))
 
     def fraction(self, element: str) -> float:
-        return float(self.amounts.get(element, Fraction(0)) / self.atoms)
+        if not self._fractions:
+            atoms = self.atoms
+            self._fractions.update({e: float(n / atoms) for e, n in self.amounts.items()})
+        return self._fractions.get(element, 0.0)
 
     @property
     def formula(self) -> str:

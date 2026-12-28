@@ -57,7 +57,7 @@ export default function App() {
         )}
         {meta.data &&
           (id ? (
-            <RunPage key={id} id={id} live={meta.data.live} truth={truth} />
+            <RunPage key={id} id={id} meta={meta.data} truth={truth} />
           ) : (
             <RunList live={meta.data.live} truth={truth} />
           ))}

@@ -1,6 +1,6 @@
-import { describePhase, logSigma } from "../lib/format";
+import { describePhase, logSigma, methodName, observedName } from "../lib/format";
 import type { Experiment } from "../lib/types";
-import { Formula, Swatch } from "./ui";
+import { Formula, Name, Swatch } from "./ui";
 
 export function ExperimentDetail({ e, truth }: { e: Experiment; truth: boolean }) {
   return (
@@ -9,7 +9,9 @@ export function ExperimentDetail({ e, truth }: { e: Experiment; truth: boolean }
         <span className="text-lg font-semibold">
           <Formula>{e.formula}</Formula>
         </span>
-        <span>{e.temperature} K で合成</span>
+        <span>
+          {methodName(e.method)}、{e.temperature} K
+        </span>
         <span className="text-muted">実験 {e.experiment}</span>
       </div>
       {e.reason && (
@@ -35,7 +37,7 @@ export function ExperimentDetail({ e, truth }: { e: Experiment; truth: boolean }
           <ul className="flex flex-wrap gap-x-5">
             {e.observed.phases.map((p) => (
               <li key={p.name}>
-                {p.name.startsWith("unknown") ? p.name : <Formula>{p.name}</Formula>} {p.percent}%
+                <Name value={observedName(p.name)} /> {p.percent}%
               </li>
             ))}
           </ul>

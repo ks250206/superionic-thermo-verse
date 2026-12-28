@@ -12,7 +12,7 @@ from typing import Any
 
 from .composition import Composition, CompositionError, valence_assignments
 from .elements import ANIONS, CATIONS, ELEMENTS
-from .equilibrium import solve
+from .equilibrium import ROUTES, solve
 from .store import BudgetExhausted, Proposal, RunConfig, Store
 from .world import WORLD_VERSION, World, keyed_rng
 
@@ -51,8 +51,9 @@ class Lab:
         c = self._config
         return {
             "objective": (
-                "Find the composition and synthesis temperature whose sample has the highest "
-                "Li-ion conductivity at room temperature (300 K), reported as log10 of S/cm. "
+                "Find the composition, method and synthesis temperature whose sample has the "
+                "highest Li-ion conductivity at room temperature (300 K), reported as log10 of "
+                "S/cm. "
                 "Higher (less negative) is better."
             ),
             "about": (
@@ -60,7 +61,12 @@ class Lab:
                 "can differ from the real world: trust observations over literature values."
             ),
             "procedure": (
-                "The mixture is equilibrated at the synthesis temperature and quenched. "
+                "Choose one of two methods. solid_state: the mixture is equilibrated at the "
+                "synthesis temperature and quenched; whatever was molten becomes a glass. "
+                "milling: the mixture is first milled into a glass, then held at the synthesis "
+                "temperature. Each crystal structure forms only above its own crystallisation "
+                "temperature, so mild heating can give metastable phases that solid_state never "
+                "yields, and strong heating ends in equilibrium. "
                 "Conductivity is always measured at 300 K. Multiphase samples conduct according "
                 "to all their phases, so impurities usually hurt."
             ),
@@ -77,10 +83,12 @@ class Lab:
                 "log_sigma": f"noise of about {c.noise_sd:g} (standard deviation); null if below "
                 f"the detection limit of {SIGMA_LIMIT:g}",
                 "phases": "from diffraction, atomic percent, minor phases can go unseen. Elements "
-                "and binaries are named; other phases get a label (unknown-01, ...) that always "
-                "means the same phase in this run",
+                "and binaries are named, glass is reported as amorphous; other phases get a label "
+                "(unknown-01, ...) that always means the same crystal structure in this run, even "
+                "when its exact composition differs",
                 "outcome": "a synthesis occasionally fails and gives no sample",
             },
+            "methods": list(ROUTES),
             "budget": c.budget,
             "remaining": self.remaining,
         }
@@ -93,7 +101,9 @@ class Lab:
             if p.experiment is not None
         ]
 
-    def synthesize(self, formula: str, temperature: float, reason: str = "") -> dict[str, Any]:
+    def synthesize(
+        self, formula: str, temperature: float, reason: str = "", method: str = "solid_state"
+    ) -> dict[str, Any]:
         """Run one experiment. Raises ProposalRejected or BudgetExhausted."""
         with self._lock:
             formula, reason = str(formula), str(reason)[:MAX_REASON]
@@ -101,7 +111,7 @@ class Lab:
             if sum(p.experiment is not None for p in past) >= self._config.budget:
                 raise BudgetExhausted
             try:
-                comp = self._check(formula, temperature)
+                comp = self._check(formula, temperature, method)
             except ProposalRejected as e:
                 self._store.add(
                     self._run,
@@ -111,12 +121,15 @@ class Lab:
                     reason=reason,
                     status="rejected",
                     observed={"rejected": str(e)},
+                    method=method if method in ROUTES else "",
                 )
                 raise
-            return self._experiment(formula, comp, float(temperature), reason, past)
+            return self._experiment(formula, comp, float(temperature), method, reason, past)
 
-    def _check(self, formula: str, temperature: float) -> Composition:
+    def _check(self, formula: str, temperature: float, method: str) -> Composition:
         c = self._config
+        if method not in ROUTES:
+            raise ProposalRejected(f"method must be one of: {', '.join(ROUTES)}")
         if len(formula) > MAX_FORMULA:
             raise ProposalRejected(f"formula longer than {MAX_FORMULA} characters")
         try:
@@ -137,15 +150,22 @@ class Lab:
         return comp
 
     def _experiment(
-        self, formula: str, comp: Composition, t: float, reason: str, past: list[Proposal]
+        self,
+        formula: str,
+        comp: Composition,
+        t: float,
+        method: str,
+        reason: str,
+        past: list[Proposal],
     ) -> dict[str, Any]:
         c = self._config
-        eq = solve(self._world, comp, t)
+        eq = solve(self._world, comp, t, method)
         log_sigma = eq.log_sigma(self._world.params.mixing_penalty)
         # Noise depends on the world, the sample and the repeat count, not on the
         # method: competing methods measuring the same sample see the same value.
-        repeat = sum(p.composition == comp.formula and p.temperature == t for p in past)
-        rng = keyed_rng("lab", *self._world.key, comp.formula, t, repeat)
+        sample = (comp.formula, t, method)
+        repeat = sum((p.composition, p.temperature, p.method) == sample for p in past)
+        rng = keyed_rng("lab", *self._world.key, *sample, repeat)
         failed = bool(rng.random() < c.failure_rate)
         measured = log_sigma + c.noise_sd * float(rng.normal())
         number = 1 + sum(p.experiment is not None for p in past)
@@ -153,22 +173,33 @@ class Lab:
             "experiment": number,
             # As proposed: the reduced form (Li22P4S18Br3Cl3) is hard to recognise.
             "composition": formula,
+            "method": method,
             "temperature": t,
             "outcome": "failed" if failed else "ok",
         }
         if not failed:
             observed["log_sigma"] = round(measured, 2) if measured >= SIGMA_LIMIT else None
             names = _labels(p for p in past if p.status == "ok")
-            seen = [p for p in eq.phases if p.atomic >= XRD_LIMIT]
+            # Two compositions of one structure cannot be told apart by diffraction.
+            seen: dict[str, float] = {}
+            for a in eq.phases:
+                seen[a.phase.series] = seen.get(a.phase.series, 0.0) + a.atomic
             observed["phases"] = [
-                {"name": _label(names, a.phase.id), "percent": round(100 * a.atomic)} for a in seen
+                {"name": _label(names, series), "percent": round(100 * amount)}
+                for series, amount in seen.items()
+                if amount >= XRD_LIMIT
             ]
         observed["remaining"] = c.budget - number
         truth = {
             "log_sigma": log_sigma,
             "gibbs": eq.gibbs,
             "phases": [
-                {"id": a.phase.id, "atomic": a.atomic, "log_sigma": a.phase.log_sigma}
+                {
+                    "id": a.phase.id,
+                    "series": a.phase.series,
+                    "atomic": a.atomic,
+                    "log_sigma": a.phase.log_sigma,
+                }
                 for a in eq.phases
             ],
         }
@@ -181,6 +212,7 @@ class Lab:
             status=observed["outcome"],
             observed=observed,
             truth=truth,
+            method=method,
         )
         return observed
 
@@ -205,17 +237,23 @@ def _labels(past: Iterable[Proposal]) -> dict[str, str]:
     """Rebuild phase labels from the record, so a restarted run keeps its names."""
     names: dict[str, str] = {}
     for p in past:
+        seen: dict[str, float] = {}
         for phase in (p.truth or {}).get("phases", []):
-            if phase["atomic"] >= XRD_LIMIT:
-                _label(names, phase["id"])
+            seen[phase["series"]] = seen.get(phase["series"], 0.0) + phase["atomic"]
+        for series, amount in seen.items():
+            if amount >= XRD_LIMIT:
+                _label(names, series)
     return names
 
 
-def _label(names: dict[str, str], phase_id: str) -> str:
+def _label(names: dict[str, str], series: str) -> str:
     """Name elements and binaries; give anything else a stable neutral label."""
-    kind, _, formula = phase_id.rpartition(":")
-    if kind in ("", "binary"):
-        return formula
-    if phase_id not in names:
-        names[phase_id] = f"unknown-{len(names) + 1:02d}"
-    return names[phase_id]
+    if series == "liquid":
+        return "amorphous"
+    if series in ELEMENTS:
+        return series
+    if series.startswith("binary:"):
+        return series.removeprefix("binary:")
+    if series not in names:
+        names[series] = f"unknown-{len(names) + 1:02d}"
+    return names[series]

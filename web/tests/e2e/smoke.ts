@@ -59,7 +59,7 @@ try {
   const executablePath = process.env.CHROMIUM_PATH;
   const browser = await chromium.launch(executablePath ? { executablePath } : {});
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
-  page.setDefaultTimeout(10_000);
+  page.setDefaultTimeout(60_000); // sections take seconds
   const errors: string[] = [];
   page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
   page.on("pageerror", (e) => errors.push(e.message));
@@ -69,20 +69,36 @@ try {
   await page.getByText("2 / 6", { exact: false }).waitFor();
   await page.getByRole("img", { name: "の擬三元断面" }).waitFor();
   assert.equal(await page.getByText("真の生成相").count(), 0, "truth is hidden by default");
-  assert.equal(await page.locator("polygon").count(), 1, "only the outline without truth");
+  assert.equal(await page.locator("[data-region]").count(), 0, "no phase regions without truth");
 
   recorder.stdin!.write("Li5.5PS4.5Cl1.5\n");
   await page.getByText("3 / 6", { exact: false }).waitFor();
 
   await page.getByLabel("真値も表示").check();
   await page.getByText("真の生成相").waitFor();
-  assert.ok((await page.locator("polygon").count()) > 3, "phase regions are drawn");
+  await page.locator("[data-region]").first().waitFor();
+  assert.ok((await page.locator("[data-region]").count()) > 3, "phase regions are drawn");
+  await shot(page, "ternary");
   await page.getByLabel("左下").fill("Li2S");
   await page.getByLabel("右下").fill("P2S5");
   await page.getByLabel("上", { exact: true }).fill("GeS2");
-  await page.getByRole("button", { name: "断面を表示" }).click();
+  await page.getByRole("button", { name: "表示", exact: true }).click();
   await page.getByRole("img", { name: "Li2S–P2S5–GeS2" }).waitFor();
-  await shot(page, "live");
+
+  await page.getByRole("button", { name: "温度–組成" }).click();
+  await page.getByLabel("左", { exact: true }).fill("Li3PS4");
+  await page.getByLabel("右", { exact: true }).fill("Li4GeS4");
+  await page.getByRole("button", { name: "表示", exact: true }).click();
+  await page.getByRole("img", { name: "Li3PS4–Li4GeS4" }).waitFor();
+  assert.ok((await page.locator("[data-region]").count()) > 3, "temperature fields are drawn");
+  await shot(page, "temperature");
+
+  await page.getByRole("button", { name: "三角柱" }).click();
+  await page.getByLabel("端成分 3").fill("LiCl");
+  await page.getByRole("button", { name: "表示", exact: true }).click();
+  await page.locator('[data-layers="10"]').waitFor();
+  assert.equal(await page.locator("[data-layers] canvas").count(), 1);
+  await shot(page, "prism");
 
   const site = join(temp, "site");
   cpSync(join(root, "web/dist"), join(site, "repo"), { recursive: true });
@@ -95,7 +111,11 @@ try {
   await page.getByText("3 / 6", { exact: false }).waitFor();
   await page.getByLabel("真値も表示").check();
   await page.getByRole("img", { name: "の擬三元断面" }).waitFor();
-  assert.equal(await page.getByRole("button", { name: "断面を表示" }).count(), 0);
+  assert.equal(await page.getByRole("button", { name: "表示", exact: true }).count(), 0);
+  await page.getByRole("button", { name: "温度–組成" }).click();
+  await page.getByRole("img", { name: "温度–組成" }).waitFor();
+  await page.getByRole("button", { name: "三角柱" }).click();
+  await page.locator('[data-layers="10"]').waitFor();
   await shot(page, "static");
 
   assert.deepEqual(errors, []);

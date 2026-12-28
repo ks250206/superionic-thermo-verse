@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { formulaParts, scaleColor } from "../lib/format";
+import { describeSeries, formulaParts, scaleColor } from "../lib/format";
 
 export function Formula({ children }: { children: string }) {
   return (
@@ -12,6 +12,20 @@ export function Formula({ children }: { children: string }) {
       ))}
     </span>
   );
+}
+
+/** Name that is a formula only sometimes. */
+export function Name({ value }: { value: { text: string; formula: boolean } }) {
+  return value.formula ? <Formula>{value.text}</Formula> : <>{value.text}</>;
+}
+
+export function SeriesList({ series }: { series: readonly string[] }) {
+  return series.map((s, i) => (
+    <span key={s}>
+      {i > 0 && " + "}
+      <Name value={describeSeries(s)} />
+    </span>
+  ));
 }
 
 export function Notice({ children }: { children: ReactNode }) {

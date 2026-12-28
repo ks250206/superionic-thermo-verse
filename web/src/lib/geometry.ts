@@ -1,4 +1,4 @@
-import type { Barycentric } from "./types";
+import type { Pair } from "./types";
 
 export interface Point {
   x: number;
@@ -28,13 +28,71 @@ export function triangle(width: number, padX: number, padTop: number, padBottom:
   };
 }
 
-export function place(t: Triangle, w: Barycentric): Point {
+export function place(t: Triangle, w: readonly number[]): Point {
   const [a, b, c] = t.corners;
-  const s = w[0] + w[1] + w[2];
+  const [u = 0, v = 0, z = 0] = w;
+  const s = u + v + z;
   return {
-    x: (w[0] * a.x + w[1] * b.x + w[2] * c.x) / s,
-    y: (w[0] * a.y + w[1] * b.y + w[2] * c.y) / s,
+    x: (u * a.x + v * b.x + z * c.x) / s,
+    y: (u * a.y + v * b.y + z * c.y) / s,
   };
+}
+
+export function area(loop: readonly Pair[]): number {
+  let sum = 0;
+  loop.forEach(([x, y], i) => {
+    const [u, v] = loop[(i + 1) % loop.length]!;
+    sum += x * v - u * y;
+  });
+  return sum / 2;
+}
+
+export function contains(loops: readonly (readonly Pair[])[], [px, py]: Pair): boolean {
+  let inside = false;
+  for (const loop of loops)
+    loop.forEach(([x, y], i) => {
+      const [u, v] = loop[(i + 1) % loop.length]!;
+      if (y > py !== v > py && px < x + ((py - y) / (v - y)) * (u - x)) inside = !inside;
+    });
+  return inside;
+}
+
+/** Split an outline into filled parts: outer loops run counter-clockwise, holes the other way. */
+export function parts(outline: readonly Pair[][]): { outer: Pair[]; holes: Pair[][] }[] {
+  const out = outline.filter((l) => area(l) > 0).map((outer) => ({ outer, holes: [] as Pair[][] }));
+  const bySize = out.toSorted((a, b) => area(a.outer) - area(b.outer));
+  for (const hole of outline.filter((l) => area(l) < 0))
+    bySize.find((p) => contains([p.outer], middle(hole)))?.holes.push(hole);
+  return out;
+}
+
+const middle = (loop: readonly Pair[]): Pair => {
+  // The middle of an edge cannot coincide with a corner that touches the outer loop.
+  const [a, b] = [loop[0]!, loop[1]!];
+  return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+};
+
+/** The best of a few interior points for a label: far from the sides of the region. */
+export function labelPoint(outline: readonly Pair[][]): { at: Pair; width: number } | null {
+  const ys = outline.flat().map((p) => p[1]);
+  const [lo, hi] = [Math.min(...ys), Math.max(...ys)];
+  let best: { at: Pair; width: number } | null = null;
+  for (const f of [0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8]) {
+    const y = lo + f * (hi - lo);
+    const xs = outline
+      .flatMap((loop) =>
+        loop.flatMap(([x, v], i) => {
+          const [u, w] = loop[(i + 1) % loop.length]!;
+          return v > y !== w > y ? [x + ((y - v) / (w - v)) * (u - x)] : [];
+        }),
+      )
+      .toSorted((a, b) => a - b);
+    for (let i = 0; i + 1 < xs.length; i += 2) {
+      const width = xs[i + 1]! - xs[i]!;
+      if (!best || width > 1.15 * best.width) best = { at: [(xs[i]! + xs[i + 1]!) / 2, y], width };
+    }
+  }
+  return best;
 }
 
 export interface Box {

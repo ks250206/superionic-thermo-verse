@@ -34,6 +34,7 @@ CREATE TABLE IF NOT EXISTS proposals (
     status TEXT NOT NULL CHECK (status IN ('ok', 'failed', 'rejected')),
     observed TEXT NOT NULL,         -- what the agent was told
     truth TEXT,                     -- what really happened
+    method TEXT NOT NULL DEFAULT 'solid_state',
     PRIMARY KEY (run_id, seq),
     UNIQUE (run_id, experiment)
 );
@@ -83,6 +84,7 @@ class Proposal:
     status: str
     observed: dict[str, Any]
     truth: dict[str, Any] | None
+    method: str = "solid_state"
 
 
 class Store:
@@ -93,6 +95,11 @@ class Store:
         self._db.row_factory = sqlite3.Row
         self._db.execute("PRAGMA foreign_keys = ON")
         self._db.executescript(_SCHEMA)
+        columns = {r["name"] for r in self._db.execute("PRAGMA table_info(proposals)")}
+        if "method" not in columns:  # records made before world version 0.2
+            self._db.execute(
+                "ALTER TABLE proposals ADD COLUMN method TEXT NOT NULL DEFAULT 'solid_state'"
+            )
 
     def close(self) -> None:
         self._db.close()
@@ -160,6 +167,7 @@ class Store:
         status: str,
         observed: dict[str, Any],
         truth: dict[str, Any] | None = None,
+        method: str = "solid_state",
     ) -> int | None:
         """Record a proposal; returns its experiment number (None if rejected)."""
         with self._transaction():
@@ -174,10 +182,11 @@ class Store:
                     raise BudgetExhausted
                 experiment = used + 1
             self._db.execute(
-                "INSERT INTO proposals VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO proposals VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     run.id, seq + 1, experiment, _now(), formula, composition, temperature,
                     reason, status, json.dumps(observed), json.dumps(truth) if truth else None,
+                    method,
                 ),
             )  # fmt: skip
         return experiment

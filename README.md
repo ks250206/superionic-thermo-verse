@@ -2,7 +2,7 @@
 
 硫化物固体電解質の広い組成空間に仮想の相図世界を作り、LLM に組成と合成条件を提案させて室温導電率を最適化する実験場。設計は [DESIGN.md](./DESIGN.md)。
 
-値はすべて合成で、実材料の相図や物性を予測するものではありません。現在使えるのは、相の生成と相平衡（M1）、LLM が実験を回す窓口と比較手法（M2）、実験を見る Web 画面（M3）です。
+値はすべて合成で、実材料の相図や物性を予測するものではありません。現在使えるのは、固溶体、融液、ガラスを含む相平衡、LLM が実験を回す窓口と比較手法、実験を見る Web 画面です。
 
 ## 準備
 
@@ -18,7 +18,13 @@ uv sync
 uv run thermo-verse equilibrium Li5.5PS4.5Cl1.5 --temperature 800
 ```
 
-元素系に存在する相の一覧（`--stable` で安定相だけ）:
+`--method milling` を付けると、ミリングしたガラスを熱処理した結果になります。平衡では出ない準安定相も作れます:
+
+```bash
+uv run thermo-verse equilibrium Li7P3S11 --temperature 540 --method milling
+```
+
+元素系に存在する相の一覧（`--stable` で安定相だけ。固溶体は端成分で示します）:
 
 ```bash
 uv run thermo-verse phases Li-P-S --stable --temperature 800
@@ -60,7 +66,7 @@ uv run thermo-verse elements
    uv run thermo-verse run show RUN --reasons
    ```
 
-比較手法（ランダム、進化的探索）を複数の世界で走らせる:
+比較手法（ランダム、進化的探索、ベイズ最適化）を複数の世界で走らせる:
 
 ```bash
 uv run thermo-verse bench --worlds 20 --budget 100
@@ -82,6 +88,8 @@ cd web && pnpm install && pnpm build
 uv run thermo-verse view
 ```
 
+相図は「三元断面」「温度–組成」「三角柱（3D）」の3通りで見られます。端成分と合成方法は自由に指定できます。計算には数秒かかります。
+
 最初は LLM に見えている情報だけを表示し、「真値も表示」で真の相図を重ねます。この画面は真値を配信するので、評価する LLM にはつながせないでください。
 
 ### GitHub Pages で公開する
@@ -92,12 +100,12 @@ uv run thermo-verse view
 uv run thermo-verse export RUN --out web/public/api
 ```
 
-書き出したファイルには seed は入りませんが、**真値が入ります**。公開した世界は、以後の評価には使わないでください。断面は、各実験の組成と合成温度で切ったものだけを表示できます。
+書き出したファイルには seed は入りませんが、**真値が入ります**。公開した世界は、以後の評価には使わないでください。断面は、各実験の組成に合わせて切ったものだけを表示できます。1実験あたり12枚の断面を計算するので、書き出しには1実験で十数秒ほどかかります。
 
 ## 開発
 
 ```bash
-uv run pytest
+uv run pytest -n auto
 ```
 
 ```bash
