@@ -143,6 +143,12 @@ class Store:
             for r in rows
         ]
 
+    def count(self, run_id: str) -> int:
+        """Number of proposals so far; changes whenever the run does."""
+        with self._lock:
+            query = "SELECT COUNT(*) FROM proposals WHERE run_id = ?"
+            return self._db.execute(query, (run_id,)).fetchone()[0]
+
     def add(
         self,
         run: Run,

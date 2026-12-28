@@ -6,8 +6,10 @@ import argparse
 import secrets
 import sys
 from contextlib import closing
+from pathlib import Path
 
 import numpy as np
+import uvicorn
 
 from .agent_server import create_server
 from .baselines import METHODS
@@ -17,6 +19,7 @@ from .equilibrium import energy_above_hull, solve
 from .evaluation import benchmark, best_trace
 from .lab import Lab
 from .store import RunConfig, Store
+from .viewer import WEB_DIST, create_app, export_runs
 from .world import T_ROOM, World
 
 
@@ -113,6 +116,23 @@ def _serve(args: argparse.Namespace) -> int:
     return 0
 
 
+def _view(args: argparse.Namespace) -> int:
+    if not WEB_DIST.is_dir():
+        raise ValueError(f"the web page is not built ({WEB_DIST} is missing): see README")
+    with closing(Store(args.db)) as store:
+        app = create_app(store, {"127.0.0.1", "localhost", args.host})
+        print(f"viewer: http://{args.host}:{args.port}/ (Ctrl+C to stop)", file=sys.stderr)
+        uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
+    return 0
+
+
+def _export(args: argparse.Namespace) -> int:
+    with closing(Store(args.db)) as store:
+        export_runs(store, args.run_ids, Path(args.out))
+    print(f"{len(args.run_ids)} runs written to {args.out}")
+    return 0
+
+
 def _bench(args: argparse.Namespace) -> int:
     seeds = range(args.first_seed, args.first_seed + args.worlds)
     traces = benchmark(args.db, args.methods, args.world, seeds, args.budget)
@@ -170,6 +190,14 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, default=8765)
     p.set_defaults(run=_serve)
+    p = sub.add_parser("view", parents=[db], help="browse runs in a web page")
+    p.add_argument("--host", default="127.0.0.1")
+    p.add_argument("--port", type=int, default=8000)
+    p.set_defaults(run=_view)
+    p = sub.add_parser("export", parents=[db], help="write runs as static files for the web page")
+    p.add_argument("run_ids", nargs="+", metavar="RUN")
+    p.add_argument("--out", required=True, help="folder; its files are public once deployed")
+    p.set_defaults(run=_export)
     p = sub.add_parser("bench", parents=[db], help="compare search methods on many worlds")
     p.add_argument("--methods", nargs="+", choices=tuple(METHODS), default=list(METHODS))
     p.add_argument("--world", choices=kinds, default="counterfactual")

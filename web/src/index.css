@@ -1,0 +1,130 @@
+@import "tailwindcss";
+@import "@fontsource-variable/geist";
+@import "@fontsource-variable/geist-mono";
+
+/* Neutral interface; colour only carries data. Series and ramp steps are the
+   validated defaults, chosen separately for light and dark. */
+:root {
+  --bg: #ffffff;
+  --fg: #191919;
+  --muted: #666666;
+  --border: #e6e6e6;
+  --border-strong: #c9c9c9;
+  --surface: #f7f7f7;
+  --region: #f4f4f4;
+  --region-active: #e2e2e2;
+  --series-1: #257de0;
+  --series-2: #f47230;
+  /* Conductivity ramp, low to high. Low recedes towards the surface. */
+  --seq-0: #cce3fd;
+  --seq-1: #9dc8f7;
+  --seq-2: #6aabf1;
+  --seq-3: #338ced;
+  --seq-4: #2370cd;
+  --seq-5: #1757ac;
+  --seq-6: #0e3d7e;
+  --focus: #257de0;
+  --critical: #c22f30;
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #191919;
+    --fg: #efefef;
+    --muted: #9c9c9c;
+    --border: #303030;
+    --border-strong: #4a4a4a;
+    --surface: #212121;
+    --region: #242424;
+    --region-active: #383838;
+    --series-1: #338ced;
+    --series-2: #e76624;
+    --seq-0: #0e3d7e;
+    --seq-1: #1757ac;
+    --seq-2: #2370cd;
+    --seq-3: #338ced;
+    --seq-4: #6aabf1;
+    --seq-5: #9dc8f7;
+    --seq-6: #cce3fd;
+    --focus: #338ced;
+    --critical: #eb6263;
+    color-scheme: dark;
+  }
+}
+
+@theme inline {
+  --font-sans: "Geist Variable", "Hiragino Sans", "Noto Sans JP", "Yu Gothic UI", sans-serif;
+  --font-mono: "Geist Mono Variable", ui-monospace, monospace;
+  --color-bg: var(--bg);
+  --color-fg: var(--fg);
+  --color-muted: var(--muted);
+  --color-line: var(--border);
+  --color-line-strong: var(--border-strong);
+  --color-surface: var(--surface);
+  --color-critical: var(--critical);
+}
+
+@layer base {
+  body {
+    background: var(--bg);
+    color: var(--fg);
+    font-family: var(--font-sans);
+    font-size: 14px;
+    line-height: 1.6;
+  }
+  h2 {
+    font-size: 15px;
+    font-weight: 600;
+  }
+  :focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
+  sub {
+    font-size: 0.72em;
+    line-height: 0;
+  }
+  a,
+  button,
+  summary {
+    cursor: pointer;
+  }
+  svg text {
+    fill: var(--muted);
+    font-size: 11px;
+    font-family: var(--font-sans);
+  }
+}
+
+@utility num {
+  font-variant-numeric: tabular-nums;
+}
+
+@utility field {
+  height: 32px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  padding: 0 8px;
+  background: var(--bg);
+}
+
+@utility tip {
+  position: absolute;
+  z-index: 10;
+  pointer-events: none;
+  max-width: 260px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--bg);
+  padding: 6px 8px;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+    animation: none !important;
+  }
+}

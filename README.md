@@ -2,7 +2,7 @@
 
 硫化物固体電解質の広い組成空間に仮想の相図世界を作り、LLM に組成と合成条件を提案させて室温導電率を最適化する実験場。設計は [DESIGN.md](./DESIGN.md)。
 
-値はすべて合成で、実材料の相図や物性を予測するものではありません。現在使えるのは、相の生成と相平衡（M1）、LLM が実験を回す窓口と比較手法（M2）です。Web 画面はまだありません。
+値はすべて合成で、実材料の相図や物性を予測するものではありません。現在使えるのは、相の生成と相平衡（M1）、LLM が実験を回す窓口と比較手法（M2）、実験を見る Web 画面（M3）です。
 
 ## 準備
 
@@ -68,6 +68,32 @@ uv run thermo-verse bench --worlds 20 --budget 100
 
 記録はすべて `runs.sqlite` に残り、`uv run thermo-verse run list` で一覧できます。
 
+## ブラウザで見る
+
+最初に一度だけ、画面をビルドします。Node.js 26 と pnpm 12 が必要です。
+
+```bash
+cd web && pnpm install && pnpm build
+```
+
+画面を開きます（`http://127.0.0.1:8000/`）。`serve` と同時に動かせば、LLM の提案、理由、結果が届くたびに表示が更新されます。
+
+```bash
+uv run thermo-verse view
+```
+
+最初は LLM に見えている情報だけを表示し、「真値も表示」で真の相図を重ねます。この画面は真値を配信するので、評価する LLM にはつながせないでください。
+
+### GitHub Pages で公開する
+
+終わった実験を静的ファイルに書き出してコミットし、Actions の「Deploy to GitHub Pages」を手動で実行します。事前にリポジトリの Settings → Pages で Source を「GitHub Actions」にしてください。
+
+```bash
+uv run thermo-verse export RUN --out web/public/api
+```
+
+書き出したファイルには seed は入りませんが、**真値が入ります**。公開した世界は、以後の評価には使わないでください。断面は、各実験の組成と合成温度で切ったものだけを表示できます。
+
 ## 開発
 
 ```bash
@@ -76,6 +102,12 @@ uv run pytest
 
 ```bash
 uv run ruff check . && uv run ruff format --check .
+```
+
+画面（`web/` で実行）。`pnpm dev` は `thermo-verse view` の API に中継します。`pnpm smoke` は実際のブラウザで動かすので、先に `pnpm exec playwright install chromium` が必要です。
+
+```bash
+pnpm check && pnpm test && pnpm build && pnpm smoke
 ```
 
 ## prototype/
