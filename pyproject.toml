@@ -1,0 +1,28 @@
+[project]
+name = "superionic-thermo-verse"
+version = "0.1.0"
+description = "Synthetic phase-diagram world for LLM-driven sulfide electrolyte search"
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = [
+    "fastapi>=0.169.1",
+    "mcp>=2.4.1",
+    "numpy>=2.5.5",
+    "scipy>=1.18.1",
+    "uvicorn>=0.58.0",
+]
+
+[build-system]
+requires = ["uv_build>=0.11.32,<0.12.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "httpx>=0.29.0",
+    "pytest>=9.2.0",
+    "ruff>=0.17.8",
+]
+
+[tool.ruff]
+# Feasibility spike kept as evidence for DESIGN.md; not production code.
+extend-exclude = ["prototype"]
