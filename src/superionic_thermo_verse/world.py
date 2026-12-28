@@ -91,7 +91,7 @@ def anchored() -> WorldParams:
 
 def counterfactual(seed: int) -> WorldParams:
     """Same kinds of rules, but which chemistry conducts is redrawn from the seed."""
-    rng = _rng("counterfactual", seed)
+    rng = keyed_rng("counterfactual", seed)
     names = sorted(_ANCHORED_PROTOTYPES)
     donors = [names[i] for i in rng.permutation(len(names))]
     prototypes = {}
@@ -153,11 +153,11 @@ class World:
         raise ValueError(f"unknown world kind: {kind}")
 
     @cached_property
-    def _key(self) -> tuple[object, ...]:
+    def key(self) -> tuple[object, ...]:
         return (WORLD_VERSION, self.name, self.seed)
 
     def _rng(self, *key: object) -> np.random.Generator:
-        return _rng(*self._key, *key)
+        return keyed_rng(*self.key, *key)
 
     def phases(self, elements) -> list[Phase]:
         """Every phase whose elements are all in ``elements``."""
@@ -352,6 +352,7 @@ def _clip(log_sigma: float) -> float:
     return min(LOG_SIGMA_CEILING, max(LOG_SIGMA_FLOOR, log_sigma))
 
 
-def _rng(*key: object) -> np.random.Generator:
+def keyed_rng(*key: object) -> np.random.Generator:
+    """Random stream that depends only on the key, not on call order or process."""
     digest = hashlib.blake2b(repr(key).encode(), digest_size=16).digest()
     return np.random.default_rng(int.from_bytes(digest, "little"))
