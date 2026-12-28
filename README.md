@@ -74,6 +74,14 @@ uv run thermo-verse bench --worlds 20 --budget 100
 
 記録はすべて `runs.sqlite` に残り、`uv run thermo-verse run list` で一覧できます。
 
+LLM と比較手法を、同じ隠れた世界で比べます。[Claude Code](https://code.claude.com/docs) の `claude` コマンドが必要で、LLM の利用量がかかります（既定では 10 世界 × 2 回 × 30 実験）:
+
+```bash
+uv run python scripts/evaluate_llm.py --model <モデル名>
+```
+
+途中で止めても、同じコマンドで続きから再開します。結果は `evaluation-data/` に入ります。**世界の seed と真値を含むので、公開しないでください**（git には入りません）。これまでの結果は [DESIGN.md](DESIGN.md) の「評価」にあります。
+
 ## ブラウザで見る
 
 最初に一度だけ、画面をビルドします。Node.js 26 と pnpm 12 が必要です。
