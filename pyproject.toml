@@ -12,6 +12,9 @@ dependencies = [
     "uvicorn>=0.58.0",
 ]
 
+[project.scripts]
+thermo-verse = "superionic_thermo_verse.cli:main"
+
 [build-system]
 requires = ["uv_build>=0.11.32,<0.12.0"]
 build-backend = "uv_build"
@@ -26,3 +29,12 @@ dev = [
 [tool.ruff]
 # Feasibility spike kept as evidence for DESIGN.md; not production code.
 extend-exclude = ["prototype"]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "RUF"]
+# Greek letters and minus signs are intended; zip lengths are equal by construction.
+ignore = ["RUF001", "RUF002", "RUF003", "B905"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
