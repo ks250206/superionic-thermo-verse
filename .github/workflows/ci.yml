@@ -1,0 +1,60 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install uv
+        run: pipx install uv==0.11.32
+      - name: Install (frozen lockfile)
+        run: uv sync --locked
+      - name: Lint and format
+        run: |
+          uv run ruff check .
+          uv run ruff format --check .
+      - name: Test
+        run: uv run pytest -q -n auto
+
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install uv
+        run: pipx install uv==0.11.32
+      - name: Install Python side (frozen lockfile)
+        run: uv sync --locked
+      # Node from web/.node-version, pnpm from web/package.json.
+      - uses: voidzero-dev/setup-vp@v1.21.2
+        with:
+          node-version-file: .node-version
+          working-directory: web
+          cache: true
+          run-install: false
+      - name: Install (frozen lockfile)
+        run: vp install --frozen-lockfile
+      - name: Format, lint, type check
+        run: vp check
+      - name: Unit tests
+        run: vp test
+      - name: Build
+        run: vp build
+      - name: Install Chromium
+        run: vp exec playwright install --with-deps chromium
+      - name: Smoke test (live run, section, static replay)
+        run: node tests/e2e/smoke.ts
